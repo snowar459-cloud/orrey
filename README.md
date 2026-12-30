@@ -47,7 +47,7 @@ usage: orrery [-h] [-o OUTPUT] [--title TITLE] [--max-commits N] [--sample] [pat
 
 ## What you get
 
-- **All branches and tags** — ref tips are labeled directly on the orrery.
+- **Branches and tags** — local branch tips and tags are labeled directly on the orrery.
 - **Playback** — press Play (or Space) to replay history from the oldest commit to present; drag the timeline to jump anywhere.
 - **Graph links** — parent-child commits are drawn as connections, so merges and branches are visible.
 - **Detail on demand** — hover a commit for its message, author, date, short hash, and local refs.
