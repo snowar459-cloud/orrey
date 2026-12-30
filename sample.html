@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orrery — sample repository · Orrery</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #070a14;
+    --fg: #e8edf7;
+    --muted: #93a1bb;
+    --line: rgba(148, 178, 255, 0.16);
+    --glass: rgba(12, 18, 34, 0.72);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+  #sky {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+    cursor: grab;
+  }
+  #sky.dragging { cursor: grabbing; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .hud {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 22px 26px;
+    display: flex;
+    justify-content: space-between;
+    gap: 18px;
+    align-items: flex-start;
+    pointer-events: none;
+  }
+  .title { max-width: min(640px, 70vw); }
+  .title h1 {
+    margin: 0;
+    font-size: clamp(20px, 2.4vw, 32px);
+    letter-spacing: -0.02em;
+    font-weight: 650;
+  }
+  .title p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+  .controls {
+    display: flex;
+    gap: 8px;
+    pointer-events: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--glass);
+    color: var(--fg);
+    padding: 9px 13px;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    backdrop-filter: blur(12px);
+    transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+  }
+  button:hover:not(:disabled) {
+    border-color: rgba(148, 178, 255, 0.42);
+    background: rgba(20, 30, 56, 0.86);
+  }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:focus-visible { outline: 2px solid #8fb4ff; outline-offset: 2px; }
+  .timeline {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 18px 26px 22px;
+    background: linear-gradient(to top, rgba(7, 10, 20, 0.94), rgba(7, 10, 20, 0));
+    pointer-events: none;
+  }
+  .scrub-row { max-width: 1400px; margin: 0 auto; pointer-events: auto; }
+  input[type="range"] { width: 100%; accent-color: #7ea6ff; }
+  .ticks {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 2px;
+  }
+  .tooltip {
+    position: fixed;
+    z-index: 10;
+    max-width: 320px;
+    padding: 11px 13px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: rgba(10, 16, 32, 0.94);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    backdrop-filter: blur(14px);
+  }
+  .tooltip .msg { font-weight: 600; margin: 0 0 4px; }
+  .tooltip .meta { color: var(--muted); font-size: 12px; }
+  .tooltip .refs { margin-top: 6px; color: #9fc0ff; font-size: 11px; }
+  .hint {
+    position: fixed;
+    left: 26px;
+    bottom: 92px;
+    color: rgba(147, 161, 187, 0.75);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  .empty {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+  }
+  @media (max-width: 720px) {
+    .hud { padding: 16px; }
+    .title { max-width: 62vw; }
+    .title p { font-size: 12px; }
+    .controls button { padding: 8px 10px; font-size: 12px; }
+    .hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="sky" aria-label="Interactive visualization of the repository history"></canvas>
+<div class="hud">
+  <div class="title">
+    <h1>Orrery — sample repository</h1>
+    <p>117 commits · 5 authors · 3 refs</p>
+  </div>
+  <div class="controls">
+    <button id="play" type="button">Play history</button>
+    <button id="reset" type="button">Reset view</button>
+    <button id="export" type="button">Save image</button>
+  </div>
+</div>
+<div class="timeline">
+  <div class="scrub-row">
+    <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="History timeline">
+    <div class="ticks"><span id="tickStart"></span><span id="tickMid"></span><span id="tickEnd"></span></div>
+  </div>
+</div>
+<div id="tooltip" class="tooltip" hidden></div>
+<div class="hint">Drag to pan · Scroll to zoom · Hover a commit · Space plays</div>
+<div id="empty" class="empty" hidden><p>This repository has no commits yet.</p></div>
+<script type="application/json" id="data">{"title":"Orrery \u2014 sample repository","commits":[{"hash":"318c2f78197fe493739470810befc8d8927b9b96","short":"318c2f78","parents":[],"author":"Avery Stone","date":1704067200,"subject":"bootstrap the project","color":"hsl(0 72% 62%)"},{"hash":"d1b6fd7659722a410e1cb28d03b9de564699e9bb","short":"d1b6fd76","parents":["318c2f78197fe493739470810befc8d8927b9b96"],"author":"Riley Chen","date":1704240000,"subject":"add user model","color":"hsl(190 72% 62%)"},{"hash":"334e70b3fa8ed761c8e814f09900ece28c6d637f","short":"334e70b3","parents":["d1b6fd7659722a410e1cb28d03b9de564699e9bb"],"author":"Jordan Lee","date":1704412800,"subject":"wire up the database","color":"hsl(53 72% 62%)"},{"hash":"b93f0188f6fbbeffd0e271145f1cd73f8cef89dd","short":"b93f0188","parents":["334e70b3fa8ed761c8e814f09900ece28c6d637f"],"author":"Sam Rivera","date":1704585600,"subject":"fix timezone bug","color":"hsl(138 72% 62%)"},{"hash":"5f3c7c0012708d5704654f3b66895f254a45d656","short":"5f3c7c00","parents":["b93f0188f6fbbeffd0e271145f1cd73f8cef89dd"],"author":"Casey Brooks","date":1704758400,"subject":"document the CLI","color":"hsl(275 72% 62%)"},{"hash":"8b3da20f34beb5ca10e8512db8b003105715319a","short":"8b3da20f","parents":["5f3c7c0012708d5704654f3b66895f254a45d656"],"author":"Avery Stone","date":1704931200,"subject":"add onboarding flow","color":"hsl(0 72% 62%)"},{"hash":"b71c7174b6bff091a158f96d90380b5d547059ee","short":"b71c7174","parents":["8b3da20f34beb5ca10e8512db8b003105715319a"],"author":"Riley Chen","date":1705104000,"subject":"cache API responses","color":"hsl(190 72% 62%)"},{"hash":"dae203d00b50572361f672b19b12645bd9453b7d","short":"dae203d0","parents":["b71c7174b6bff091a158f96d90380b5d547059ee"],"author":"Jordan Lee","date":1705276800,"subject":"improve error messages","color":"hsl(53 72% 62%)"},{"hash":"5060b7080e78d2ebe750038338851c7f998cfa98","short":"5060b708","parents":["dae203d00b50572361f672b19b12645bd9453b7d"],"author":"Sam Rivera","date":1705449600,"subject":"add integration tests","color":"hsl(138 72% 62%)"},{"hash":"0698727de9cef471d5bd86963ff70260971651e0","short":"0698727d","parents":["5060b7080e78d2ebe750038338851c7f998cfa98"],"author":"Casey Brooks","date":1705622400,"subject":"tune the build","color":"hsl(275 72% 62%)"},{"hash":"62f4651c71e5e8abe107ae75cd0c00120d08b917","short":"62f4651c","parents":["0698727de9cef471d5bd86963ff70260971651e0"],"author":"Avery Stone","date":1705795200,"subject":"fix flaky test","color":"hsl(0 72% 62%)"},{"hash":"43ccd56023fa17c5b7d6820e48a711c0e5457e4e","short":"43ccd560","parents":["62f4651c71e5e8abe107ae75cd0c00120d08b917"],"author":"Riley Chen","date":1705968000,"subject":"add pagination","color":"hsl(190 72% 62%)"},{"hash":"23d6d8d4bc70a53eef4e1a32fa9883de4540d453","short":"23d6d8d4","parents":["43ccd56023fa17c5b7d6820e48a711c0e5457e4e"],"author":"Jordan Lee","date":1706140800,"subject":"refactor the parser","color":"hsl(53 72% 62%)"},{"hash":"5ce52d559e20161075e8fcb1ed580fcaf8a3e469","short":"5ce52d55","parents":["23d6d8d4bc70a53eef4e1a32fa9883de4540d453"],"author":"Sam Rivera","date":1706313600,"subject":"support dark mode","color":"hsl(138 72% 62%)"},{"hash":"d476ef9a6ad3be81f869909311b0cece1db5ab5d","short":"d476ef9a","parents":["5ce52d559e20161075e8fcb1ed580fcaf8a3e469"],"author":"Casey Brooks","date":1706486400,"subject":"add rate limiting","color":"hsl(275 72% 62%)"},{"hash":"e348a25977ec5e7047a395b41602848d5f03af1c","short":"e348a259","parents":["d476ef9a6ad3be81f869909311b0cece1db5ab5d"],"author":"Avery Stone","date":1706659200,"subject":"update dependencies","color":"hsl(0 72% 62%)"},{"hash":"f28d2212c5db54a494f441e49d03c55ed282eb30","short":"f28d2212","parents":["e348a25977ec5e7047a395b41602848d5f03af1c"],"author":"Riley Chen","date":1706832000,"subject":"fix memory leak","color":"hsl(190 72% 62%)"},{"hash":"baf52d1bb58ad0635099ba30a409c37325291f24","short":"baf52d1b","parents":["f28d2212c5db54a494f441e49d03c55ed282eb30"],"author":"Jordan Lee","date":1707004800,"subject":"add export command","color":"hsl(53 72% 62%)"},{"hash":"74895a750d5dfbdb53505d5f6828623670cc1cdd","short":"74895a75","parents":["baf52d1bb58ad0635099ba30a409c37325291f24"],"author":"Sam Rivera","date":1707177600,"subject":"improve accessibility","color":"hsl(138 72% 62%)"},{"hash":"bf3815c6301cbb9b5c1444af8341f352365105d7","short":"bf3815c6","parents":["74895a750d5dfbdb53505d5f6828623670cc1cdd"],"author":"Casey Brooks","date":1707350400,"subject":"add metrics","color":"hsl(275 72% 62%)"},{"hash":"26792e9916b4a10f6052a911a52daefb73fcbaa2","short":"26792e99","parents":["bf3815c6301cbb9b5c1444af8341f352365105d7"],"author":"Avery Stone","date":1707523200,"subject":"fix race condition","color":"hsl(0 72% 62%)"},{"hash":"3882365b014b3a2443ed6fa96131dc54650273a6","short":"3882365b","parents":["26792e9916b4a10f6052a911a52daefb73fcbaa2"],"author":"Riley Chen","date":1707696000,"subject":"add search index","color":"hsl(190 72% 62%)"},{"hash":"d76273fb788730b4068690dc7780a7dc231aa3ce","short":"d76273fb","parents":["3882365b014b3a2443ed6fa96131dc54650273a6"],"author":"Jordan Lee","date":1707868800,"subject":"simplify config","color":"hsl(53 72% 62%)"},{"hash":"98c2ad0ee99462694e8a0427ef73fdde10b09230","short":"98c2ad0e","parents":["d76273fb788730b4068690dc7780a7dc231aa3ce"],"author":"Sam Rivera","date":1708041600,"subject":"add release notes","color":"hsl(138 72% 62%)"},{"hash":"38dab0f4b837860e105097275f3878428561929d","short":"38dab0f4","parents":["98c2ad0ee99462694e8a0427ef73fdde10b09230"],"author":"Casey Brooks","date":1708214400,"subject":"bootstrap the project","color":"hsl(275 72% 62%)"},{"hash":"24605334add161f06260a6fa005c1fda52b3de53","short":"24605334","parents":["38dab0f4b837860e105097275f3878428561929d"],"author":"Avery Stone","date":1708387200,"subject":"add user model","color":"hsl(0 72% 62%)"},{"hash":"294131d1bf2c14b43b46b91b49c6bda13dee93c4","short":"294131d1","parents":["24605334add161f06260a6fa005c1fda52b3de53"],"author":"Riley Chen","date":1708560000,"subject":"wire up the database","color":"hsl(190 72% 62%)"},{"hash":"e7d0cc09466645ad97977f998d5453b9c8e03140","short":"e7d0cc09","parents":["294131d1bf2c14b43b46b91b49c6bda13dee93c4"],"author":"Jordan Lee","date":1708732800,"subject":"fix timezone bug","color":"hsl(53 72% 62%)"},{"hash":"2d233c87410fd5eb379b86daad2cf4995c1fa29f","short":"2d233c87","parents":["e7d0cc09466645ad97977f998d5453b9c8e03140"],"author":"Sam Rivera","date":1708905600,"subject":"document the CLI","color":"hsl(138 72% 62%)"},{"hash":"72d12500357926e30dc612dac097c049be96d706","short":"72d12500","parents":["2d233c87410fd5eb379b86daad2cf4995c1fa29f"],"author":"Casey Brooks","date":1709078400,"subject":"add onboarding flow","color":"hsl(275 72% 62%)"},{"hash":"2be0310368138a599898d889052455b1ca55ed33","short":"2be03103","parents":["72d12500357926e30dc612dac097c049be96d706"],"author":"Avery Stone","date":1709251200,"subject":"cache API responses","color":"hsl(0 72% 62%)"},{"hash":"947310e250db2f7d8f1cf195f2a438803968a521","short":"947310e2","parents":["2be0310368138a599898d889052455b1ca55ed33"],"author":"Riley Chen","date":1709424000,"subject":"improve error messages","color":"hsl(190 72% 62%)"},{"hash":"6c0546ad6082028af4006daf73ca73c7804804c3","short":"6c0546ad","parents":["947310e250db2f7d8f1cf195f2a438803968a521"],"author":"Jordan Lee","date":1709596800,"subject":"add integration tests","color":"hsl(53 72% 62%)"},{"hash":"3a42759432f509f4883b65dd9122dcd3f4d5efe1","short":"3a427594","parents":["6c0546ad6082028af4006daf73ca73c7804804c3"],"author":"Sam Rivera","date":1709769600,"subject":"tune the build","color":"hsl(138 72% 62%)"},{"hash":"12adbd8572bc8087e0388165637da49e7a1d16a9","short":"12adbd85","parents":["3a42759432f509f4883b65dd9122dcd3f4d5efe1"],"author":"Casey Brooks","date":1709942400,"subject":"fix flaky test","color":"hsl(275 72% 62%)"},{"hash":"091ee259ffbe76d558e165b15b8a38d12bc62995","short":"091ee259","parents":["12adbd8572bc8087e0388165637da49e7a1d16a9"],"author":"Avery Stone","date":1710115200,"subject":"add pagination","color":"hsl(0 72% 62%)"},{"hash":"bd83cd1a562dee4d14bcc7e7604d684034bbd104","short":"bd83cd1a","parents":["091ee259ffbe76d558e165b15b8a38d12bc62995"],"author":"Riley Chen","date":1710288000,"subject":"refactor the parser","color":"hsl(190 72% 62%)"},{"hash":"c92c7fe57c29e42a2504bf7b6c0d706d9faa6626","short":"c92c7fe5","parents":["bd83cd1a562dee4d14bcc7e7604d684034bbd104"],"author":"Jordan Lee","date":1710460800,"subject":"support dark mode","color":"hsl(53 72% 62%)"},{"hash":"2eeb3f06341aad7488ea4df05035a9bc6155a9b6","short":"2eeb3f06","parents":["c92c7fe57c29e42a2504bf7b6c0d706d9faa6626"],"author":"Sam Rivera","date":1710633600,"subject":"add rate limiting","color":"hsl(138 72% 62%)"},{"hash":"075b46fc5b386addbb7d282382ecf2646633b48c","short":"075b46fc","parents":["2eeb3f06341aad7488ea4df05035a9bc6155a9b6"],"author":"Casey Brooks","date":1710806400,"subject":"update dependencies","color":"hsl(275 72% 62%)"},{"hash":"822a66d19c3a860ad1d502e17cb33a0f680a87bc","short":"822a66d1","parents":["075b46fc5b386addbb7d282382ecf2646633b48c"],"author":"Avery Stone","date":1710979200,"subject":"fix memory leak","color":"hsl(0 72% 62%)"},{"hash":"bd4d74008ddea152be0ff6dcfb3d7328182d5769","short":"bd4d7400","parents":["822a66d19c3a860ad1d502e17cb33a0f680a87bc"],"author":"Riley Chen","date":1711152000,"subject":"add export command","color":"hsl(190 72% 62%)"},{"hash":"567d798dc0c32ab23864bb9ebedd2b545f206696","short":"567d798d","parents":["bd4d74008ddea152be0ff6dcfb3d7328182d5769"],"author":"Jordan Lee","date":1711324800,"subject":"improve accessibility","color":"hsl(53 72% 62%)"},{"hash":"159e6bed953bccc982c10627fe92b6d1ca89377b","short":"159e6bed","parents":["567d798dc0c32ab23864bb9ebedd2b545f206696"],"author":"Sam Rivera","date":1711497600,"subject":"add metrics","color":"hsl(138 72% 62%)"},{"hash":"6eee05ddb35240d91de691a5c86a1826b134260c","short":"6eee05dd","parents":["159e6bed953bccc982c10627fe92b6d1ca89377b"],"author":"Casey Brooks","date":1711670400,"subject":"fix race condition","color":"hsl(275 72% 62%)"},{"hash":"9650d76341e2dd9f54040c14b49998984640531f","short":"9650d763","parents":["6eee05ddb35240d91de691a5c86a1826b134260c"],"author":"Avery Stone","date":1711843200,"subject":"add search index","color":"hsl(0 72% 62%)"},{"hash":"52582faafd9bbbc03ef814c55a941a8b4f7bdc52","short":"52582faa","parents":["9650d76341e2dd9f54040c14b49998984640531f"],"author":"Riley Chen","date":1712016000,"subject":"simplify config","color":"hsl(190 72% 62%)"},{"hash":"daba397635f56a991781bae2a0ce85b2cbe5f28c","short":"daba3976","parents":["52582faafd9bbbc03ef814c55a941a8b4f7bdc52"],"author":"Jordan Lee","date":1712188800,"subject":"add release notes","color":"hsl(53 72% 62%)"},{"hash":"17f62e702c77f787b79812e3a4bdc2b89170a197","short":"17f62e70","parents":["daba397635f56a991781bae2a0ce85b2cbe5f28c"],"author":"Sam Rivera","date":1712361600,"subject":"bootstrap the project","color":"hsl(138 72% 62%)"},{"hash":"0c461c6c68be64b2b3ad8924c7fed7816df8e92e","short":"0c461c6c","parents":["17f62e702c77f787b79812e3a4bdc2b89170a197"],"author":"Casey Brooks","date":1712534400,"subject":"add user model","color":"hsl(275 72% 62%)"},{"hash":"d30f44bf43fe23742151fbbd1078d5475739d0bb","short":"d30f44bf","parents":["0c461c6c68be64b2b3ad8924c7fed7816df8e92e"],"author":"Avery Stone","date":1712707200,"subject":"wire up the database","color":"hsl(0 72% 62%)"},{"hash":"fbd41a6cdb2cc7b48af9f8129a601d0470664c04","short":"fbd41a6c","parents":["d30f44bf43fe23742151fbbd1078d5475739d0bb"],"author":"Riley Chen","date":1712880000,"subject":"fix timezone bug","color":"hsl(190 72% 62%)"},{"hash":"0dd7fdf23850205daf3af01c0e28f7ca4ab2efc3","short":"0dd7fdf2","parents":["fbd41a6cdb2cc7b48af9f8129a601d0470664c04"],"author":"Jordan Lee","date":1713052800,"subject":"document the CLI","color":"hsl(53 72% 62%)"},{"hash":"59ef48fb36c20fdffc04b70637a80e221c971655","short":"59ef48fb","parents":["0dd7fdf23850205daf3af01c0e28f7ca4ab2efc3"],"author":"Sam Rivera","date":1713225600,"subject":"add onboarding flow","color":"hsl(138 72% 62%)"},{"hash":"b18d65c6fdd0841f8e22954c255184e6ddd30970","short":"b18d65c6","parents":["59ef48fb36c20fdffc04b70637a80e221c971655"],"author":"Casey Brooks","date":1713398400,"subject":"cache API responses","color":"hsl(275 72% 62%)"},{"hash":"54be4301d6f5d9e5d95e03eee952b4198b30d5f4","short":"54be4301","parents":["b18d65c6fdd0841f8e22954c255184e6ddd30970"],"author":"Avery Stone","date":1713571200,"subject":"improve error messages","color":"hsl(0 72% 62%)"},{"hash":"41cd41cc49e28dbb55320f8cc2d71aedfe7408b9","short":"41cd41cc","parents":["54be4301d6f5d9e5d95e03eee952b4198b30d5f4"],"author":"Riley Chen","date":1713744000,"subject":"add integration tests","color":"hsl(190 72% 62%)"},{"hash":"eee178f232388004bd7da993f0d8ecb507348051","short":"eee178f2","parents":["41cd41cc49e28dbb55320f8cc2d71aedfe7408b9"],"author":"Jordan Lee","date":1713916800,"subject":"tune the build","color":"hsl(53 72% 62%)"},{"hash":"1310d94ee340c3fee1e1088a249a1a2484f784d2","short":"1310d94e","parents":["eee178f232388004bd7da993f0d8ecb507348051"],"author":"Sam Rivera","date":1714089600,"subject":"fix flaky test","color":"hsl(138 72% 62%)"},{"hash":"53b51415ad99a389cbb875b19708b0b92dcb5cda","short":"53b51415","parents":["1310d94ee340c3fee1e1088a249a1a2484f784d2"],"author":"Casey Brooks","date":1714262400,"subject":"add pagination","color":"hsl(275 72% 62%)"},{"hash":"c91389a4493f68ffd4dc065ab5aff9029d9279aa","short":"c91389a4","parents":["53b51415ad99a389cbb875b19708b0b92dcb5cda"],"author":"Avery Stone","date":1714435200,"subject":"refactor the parser","color":"hsl(0 72% 62%)"},{"hash":"506434db8a6a33cc0597cee56de3cd6bdbc313fd","short":"506434db","parents":["c91389a4493f68ffd4dc065ab5aff9029d9279aa"],"author":"Riley Chen","date":1714608000,"subject":"support dark mode","color":"hsl(190 72% 62%)"},{"hash":"02c8420ad72ae260cf69e6767fea8d59d1bb3648","short":"02c8420a","parents":["506434db8a6a33cc0597cee56de3cd6bdbc313fd"],"author":"Jordan Lee","date":1714780800,"subject":"add rate limiting","color":"hsl(53 72% 62%)"},{"hash":"14ae055166afe19d61fc53801e32e82003521044","short":"14ae0551","parents":["02c8420ad72ae260cf69e6767fea8d59d1bb3648"],"author":"Sam Rivera","date":1714953600,"subject":"update dependencies","color":"hsl(138 72% 62%)"},{"hash":"cc4c42bf1a1509ea5caf21be25ddd28be5763c9e","short":"cc4c42bf","parents":["14ae055166afe19d61fc53801e32e82003521044"],"author":"Casey Brooks","date":1715126400,"subject":"fix memory leak","color":"hsl(275 72% 62%)"},{"hash":"8bec81d1b7c7834a13c1d4233e7f90f1248c09eb","short":"8bec81d1","parents":["cc4c42bf1a1509ea5caf21be25ddd28be5763c9e"],"author":"Avery Stone","date":1715299200,"subject":"add export command","color":"hsl(0 72% 62%)"},{"hash":"1fb10cf1a65389d67b0681f58474cf06c9c99e99","short":"1fb10cf1","parents":["8bec81d1b7c7834a13c1d4233e7f90f1248c09eb"],"author":"Riley Chen","date":1715472000,"subject":"improve accessibility","color":"hsl(190 72% 62%)"},{"hash":"7aad16b67b563a65642864f26d2093fecbccfef3","short":"7aad16b6","parents":["1fb10cf1a65389d67b0681f58474cf06c9c99e99"],"author":"Jordan Lee","date":1715644800,"subject":"add metrics","color":"hsl(53 72% 62%)"},{"hash":"9e122587b7e4c8f3e6922b4484921dccb1cf2d13","short":"9e122587","parents":["7aad16b67b563a65642864f26d2093fecbccfef3"],"author":"Sam Rivera","date":1715817600,"subject":"fix race condition","color":"hsl(138 72% 62%)"},{"hash":"93d8468641061886c77c44fefb961d1d5b0a30e1","short":"93d84686","parents":["9e122587b7e4c8f3e6922b4484921dccb1cf2d13"],"author":"Casey Brooks","date":1715990400,"subject":"add search index","color":"hsl(275 72% 62%)"},{"hash":"dfa2ab06f38f9f8548ad8ae63e28a603f97b846c","short":"dfa2ab06","parents":["62f4651c71e5e8abe107ae75cd0c00120d08b917"],"author":"Jordan Lee","date":1706140800,"subject":"document the CLI","color":"hsl(53 72% 62%)"},{"hash":"991c378167939afac1ed144ba58245876336ac32","short":"991c3781","parents":["dfa2ab06f38f9f8548ad8ae63e28a603f97b846c"],"author":"Sam Rivera","date":1706227200,"subject":"add onboarding flow","color":"hsl(138 72% 62%)"},{"hash":"5a5780329438a83f143909cff32f37c43e647081","short":"5a578032","parents":["991c378167939afac1ed144ba58245876336ac32"],"author":"Casey Brooks","date":1706313600,"subject":"cache API responses","color":"hsl(275 72% 62%)"},{"hash":"e6d2032e63d68f0efe0e218b9bbfec71eb2cf8f0","short":"e6d2032e","parents":["5a5780329438a83f143909cff32f37c43e647081"],"author":"Avery Stone","date":1706400000,"subject":"improve error messages","color":"hsl(0 72% 62%)"},{"hash":"5bbee3ebc3c5ad2f115961b373c51f7d140051a4","short":"5bbee3eb","parents":["e6d2032e63d68f0efe0e218b9bbfec71eb2cf8f0"],"author":"Riley Chen","date":1706486400,"subject":"add integration tests","color":"hsl(190 72% 62%)"},{"hash":"89e365296ed26ff5b305a1ddb2d876331d6457f3","short":"89e36529","parents":["5bbee3ebc3c5ad2f115961b373c51f7d140051a4"],"author":"Jordan Lee","date":1706572800,"subject":"tune the build","color":"hsl(53 72% 62%)"},{"hash":"5e93bc47644baa80cb553304857da098a9b3feba","short":"5e93bc47","parents":["89e365296ed26ff5b305a1ddb2d876331d6457f3"],"author":"Sam Rivera","date":1706659200,"subject":"fix flaky test","color":"hsl(138 72% 62%)"},{"hash":"7294865732263811fce0214cc5ae3de6483cc29a","short":"72948657","parents":["5e93bc47644baa80cb553304857da098a9b3feba"],"author":"Casey Brooks","date":1706745600,"subject":"add pagination","color":"hsl(275 72% 62%)"},{"hash":"9c20275665ba47ba1e6b39e7b05bc3b9744fe831","short":"9c202756","parents":["7294865732263811fce0214cc5ae3de6483cc29a"],"author":"Avery Stone","date":1706832000,"subject":"refactor the parser","color":"hsl(0 72% 62%)"},{"hash":"9b45dfa8f7a8a177e2e50b3d6cbfa54671ed0876","short":"9b45dfa8","parents":["9c20275665ba47ba1e6b39e7b05bc3b9744fe831"],"author":"Riley Chen","date":1706918400,"subject":"support dark mode","color":"hsl(190 72% 62%)"},{"hash":"eb49dbb77bc4546c9af8046e5ec2c33f053848fb","short":"eb49dbb7","parents":["9b45dfa8f7a8a177e2e50b3d6cbfa54671ed0876"],"author":"Jordan Lee","date":1707004800,"subject":"add rate limiting","color":"hsl(53 72% 62%)"},{"hash":"3de06d924e3055dd1e659d69b2d25473a9e8ad29","short":"3de06d92","parents":["eb49dbb77bc4546c9af8046e5ec2c33f053848fb"],"author":"Sam Rivera","date":1707091200,"subject":"update dependencies","color":"hsl(138 72% 62%)"},{"hash":"d3c91fa162bdb4152d19caf39eeb49aee0949125","short":"d3c91fa1","parents":["822a66d19c3a860ad1d502e17cb33a0f680a87bc"],"author":"Sam Rivera","date":1709251200,"subject":"add integration tests","color":"hsl(138 72% 62%)"},{"hash":"a26d9410c840da691f3a00618e64cce75d8a57a3","short":"a26d9410","parents":["d3c91fa162bdb4152d19caf39eeb49aee0949125"],"author":"Casey Brooks","date":1709337600,"subject":"tune the build","color":"hsl(275 72% 62%)"},{"hash":"d5cabbded6077fbf1571f1972a159f78cae013ed","short":"d5cabbde","parents":["a26d9410c840da691f3a00618e64cce75d8a57a3"],"author":"Avery Stone","date":1709424000,"subject":"fix flaky test","color":"hsl(0 72% 62%)"},{"hash":"839cfbd845d2054f277608023b90cdb1f1685c35","short":"839cfbd8","parents":["d5cabbded6077fbf1571f1972a159f78cae013ed"],"author":"Riley Chen","date":1709510400,"subject":"add pagination","color":"hsl(190 72% 62%)"},{"hash":"87508c631b30c7fa645b452477252398e2760eb9","short":"87508c63","parents":["839cfbd845d2054f277608023b90cdb1f1685c35"],"author":"Jordan Lee","date":1709596800,"subject":"refactor the parser","color":"hsl(53 72% 62%)"},{"hash":"413867e30585d102a768d68da95807d732d4ad90","short":"413867e3","parents":["87508c631b30c7fa645b452477252398e2760eb9"],"author":"Sam Rivera","date":1709683200,"subject":"support dark mode","color":"hsl(138 72% 62%)"},{"hash":"bd719efe715b1dbefbea8fa27301d0c19547facf","short":"bd719efe","parents":["413867e30585d102a768d68da95807d732d4ad90"],"author":"Casey Brooks","date":1709769600,"subject":"add rate limiting","color":"hsl(275 72% 62%)"},{"hash":"d211ba0450aa8f01d65b6ef365cc55a3be7fbbaf","short":"d211ba04","parents":["bd719efe715b1dbefbea8fa27301d0c19547facf"],"author":"Avery Stone","date":1709856000,"subject":"update dependencies","color":"hsl(0 72% 62%)"},{"hash":"bfb2ed4a0ce66ee098255cf9d3bf3c9ed0ef7234","short":"bfb2ed4a","parents":["d211ba0450aa8f01d65b6ef365cc55a3be7fbbaf"],"author":"Riley Chen","date":1709942400,"subject":"fix memory leak","color":"hsl(190 72% 62%)"},{"hash":"85399eb0128c01e9a625d2f274e3aac1aa41d8ba","short":"85399eb0","parents":["93d8468641061886c77c44fefb961d1d5b0a30e1","bfb2ed4a0ce66ee098255cf9d3bf3c9ed0ef7234"],"author":"Avery Stone","date":1711843200,"subject":"Merge branch 'feature/search'","color":"hsl(0 72% 62%)"},{"hash":"40426957447903bb47f9aa7040201dc83cce5685","short":"40426957","parents":["85399eb0128c01e9a625d2f274e3aac1aa41d8ba"],"author":"Riley Chen","date":1712275200,"subject":"refactor the parser","color":"hsl(190 72% 62%)"},{"hash":"92e68b8d1955278bac7c959c04ac09d6f4cae1cf","short":"92e68b8d","parents":["40426957447903bb47f9aa7040201dc83cce5685"],"author":"Jordan Lee","date":1712534400,"subject":"support dark mode","color":"hsl(53 72% 62%)"},{"hash":"71957aa8f0d1119e526da1f0d48ddeb28a4bcc6a","short":"71957aa8","parents":["92e68b8d1955278bac7c959c04ac09d6f4cae1cf"],"author":"Sam Rivera","date":1712793600,"subject":"add rate limiting","color":"hsl(138 72% 62%)"},{"hash":"25efa2653f01a8c0d61b70694fc56406241c2f45","short":"25efa265","parents":["71957aa8f0d1119e526da1f0d48ddeb28a4bcc6a"],"author":"Casey Brooks","date":1713052800,"subject":"update dependencies","color":"hsl(275 72% 62%)"},{"hash":"2f8093d47c9300901e26e0f0cb86ff2c9a1ecce8","short":"2f8093d4","parents":["25efa2653f01a8c0d61b70694fc56406241c2f45"],"author":"Avery Stone","date":1713312000,"subject":"fix memory leak","color":"hsl(0 72% 62%)"},{"hash":"716ec773e731b4ee891bc5a51e460f5bc56d38fb","short":"716ec773","parents":["2f8093d47c9300901e26e0f0cb86ff2c9a1ecce8"],"author":"Riley Chen","date":1713571200,"subject":"add export command","color":"hsl(190 72% 62%)"},{"hash":"07aa09f60d0dd4294eeec05bf9f4cc088fdc2116","short":"07aa09f6","parents":["716ec773e731b4ee891bc5a51e460f5bc56d38fb"],"author":"Jordan Lee","date":1713830400,"subject":"improve accessibility","color":"hsl(53 72% 62%)"},{"hash":"bcb292e474a301ed66ad98313873bc213abae923","short":"bcb292e4","parents":["07aa09f60d0dd4294eeec05bf9f4cc088fdc2116"],"author":"Sam Rivera","date":1714089600,"subject":"add metrics","color":"hsl(138 72% 62%)"},{"hash":"deda034288bc6084eed9bc45c2acbabc21c2600a","short":"deda0342","parents":["bcb292e474a301ed66ad98313873bc213abae923"],"author":"Casey Brooks","date":1714348800,"subject":"fix race condition","color":"hsl(275 72% 62%)"},{"hash":"d8825a84fcbdd1ed7ff36d06de8c1d09f6ad381f","short":"d8825a84","parents":["deda034288bc6084eed9bc45c2acbabc21c2600a"],"author":"Avery Stone","date":1714608000,"subject":"add search index","color":"hsl(0 72% 62%)"},{"hash":"c5e18a54406f4d0edc945ae65530bea3e290d55a","short":"c5e18a54","parents":["d8825a84fcbdd1ed7ff36d06de8c1d09f6ad381f"],"author":"Riley Chen","date":1714867200,"subject":"simplify config","color":"hsl(190 72% 62%)"},{"hash":"7d861bacf0174743f74954dd1b4e3fd1efe55ce8","short":"7d861bac","parents":["c5e18a54406f4d0edc945ae65530bea3e290d55a"],"author":"Jordan Lee","date":1715126400,"subject":"add release notes","color":"hsl(53 72% 62%)"},{"hash":"9bb588aee38d75effedd8f5cbbab80c99758de87","short":"9bb588ae","parents":["7d861bacf0174743f74954dd1b4e3fd1efe55ce8"],"author":"Sam Rivera","date":1715385600,"subject":"bootstrap the project","color":"hsl(138 72% 62%)"},{"hash":"dd1e21187d815dfa7e1dd49e6a3d59d8739dfeb9","short":"dd1e2118","parents":["9bb588aee38d75effedd8f5cbbab80c99758de87"],"author":"Casey Brooks","date":1715644800,"subject":"add user model","color":"hsl(275 72% 62%)"},{"hash":"02004fde559cc0c7dba98c30dfa3921392365b04","short":"02004fde","parents":["dd1e21187d815dfa7e1dd49e6a3d59d8739dfeb9"],"author":"Avery Stone","date":1715904000,"subject":"wire up the database","color":"hsl(0 72% 62%)"},{"hash":"a14cf108c55a097b1a0ec92782bb12706433386d","short":"a14cf108","parents":["02004fde559cc0c7dba98c30dfa3921392365b04"],"author":"Riley Chen","date":1716163200,"subject":"fix timezone bug","color":"hsl(190 72% 62%)"},{"hash":"c868a023b6aa2e25c0861fee99c605bd6fb9c32a","short":"c868a023","parents":["a14cf108c55a097b1a0ec92782bb12706433386d"],"author":"Jordan Lee","date":1716422400,"subject":"document the CLI","color":"hsl(53 72% 62%)"},{"hash":"2b9f411695981148bfe2f76440a7a89d0effdaa5","short":"2b9f4116","parents":["c868a023b6aa2e25c0861fee99c605bd6fb9c32a"],"author":"Sam Rivera","date":1716681600,"subject":"add onboarding flow","color":"hsl(138 72% 62%)"},{"hash":"453e7f31119008d24353f78dcb55c5a85248d589","short":"453e7f31","parents":["2b9f411695981148bfe2f76440a7a89d0effdaa5"],"author":"Casey Brooks","date":1716940800,"subject":"cache API responses","color":"hsl(275 72% 62%)"},{"hash":"81ff668685f2d1d1bf811917d285b25aa9be1aea","short":"81ff6686","parents":["453e7f31119008d24353f78dcb55c5a85248d589"],"author":"Avery Stone","date":1717200000,"subject":"improve error messages","color":"hsl(0 72% 62%)"},{"hash":"173543d6178a8fa07445fde274d209858d9f11d9","short":"173543d6","parents":["81ff668685f2d1d1bf811917d285b25aa9be1aea"],"author":"Riley Chen","date":1717459200,"subject":"add integration tests","color":"hsl(190 72% 62%)"},{"hash":"7e07b63fc7053f67a824b126cd7fc8cd6aeb326e","short":"7e07b63f","parents":["173543d6178a8fa07445fde274d209858d9f11d9"],"author":"Jordan Lee","date":1717718400,"subject":"tune the build","color":"hsl(53 72% 62%)"},{"hash":"701755df501c681ad0dc7f2e0e2568083337a046","short":"701755df","parents":["7e07b63fc7053f67a824b126cd7fc8cd6aeb326e"],"author":"Sam Rivera","date":1717977600,"subject":"fix flaky test","color":"hsl(138 72% 62%)"},{"hash":"998d03c85be5fc539b4be2d7db66ea7978a28c61","short":"998d03c8","parents":["701755df501c681ad0dc7f2e0e2568083337a046"],"author":"Casey Brooks","date":1718236800,"subject":"add pagination","color":"hsl(275 72% 62%)"},{"hash":"00a1f77c2024e8cc8002603d3a28af5611fbd1b0","short":"00a1f77c","parents":["998d03c85be5fc539b4be2d7db66ea7978a28c61"],"author":"Avery Stone","date":1718496000,"subject":"refactor the parser","color":"hsl(0 72% 62%)"}],"refs":[{"sha":"00a1f77c2024e8cc8002603d3a28af5611fbd1b0","name":"main","type":"branch"},{"sha":"3de06d924e3055dd1e659d69b2d25473a9e8ad29","name":"feature/insights","type":"branch"},{"sha":"9650d76341e2dd9f54040c14b49998984640531f","name":"v1.0.0","type":"tag"}]}</script>
+<script>
+(() => {
+  "use strict";
+
+  const data = JSON.parse(document.getElementById("data").textContent);
+  const commits = data.commits || [];
+  const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
+  const canvas = document.getElementById("sky");
+  const ctx = canvas.getContext("2d");
+  const tooltip = document.getElementById("tooltip");
+  const scrub = document.getElementById("scrub");
+  const playBtn = document.getElementById("play");
+  const resetBtn = document.getElementById("reset");
+  const exportBtn = document.getElementById("export");
+  const emptyEl = document.getElementById("empty");
+
+  if (commits.length === 0) {
+    emptyEl.hidden = false;
+    scrub.disabled = true;
+    playBtn.disabled = true;
+    resetBtn.disabled = true;
+    exportBtn.disabled = true;
+    return;
+  }
+
+  const W = 1600;
+  const H = 1000;
+  const state = { progress: 0, hover: null, dpr: 1 };
+  const view = { k: 1, ox: 0, oy: 0 };
+  let dirty = true;
+  let playing = false;
+  let drag = null;
+
+  const counts = new Map();
+  for (const commit of commits) {
+    counts.set(commit.author, (counts.get(commit.author) || 0) + 1);
+  }
+  const authors = [...counts.keys()].sort(
+    (a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b)
+  );
+  const displayAuthors = authors.slice(0, 18);
+  const slotOf = new Map(displayAuthors.map((name, index) => [name, index]));
+  const OTHER_SLOT = displayAuthors.length;
+  const OTHER_COLOR = "hsl(220 12% 66%)";
+
+  const minT = Math.min(...commits.map((commit) => commit.date));
+  const maxT = Math.max(...commits.map((commit) => commit.date));
+  const span = Math.max(1, maxT - minT);
+  const marginX = 90;
+  const marginTop = 70;
+  const marginBottom = 180;
+  const plotW = W - marginX * 2;
+  const rowH = Math.max(
+    20,
+    Math.min(96, (H - marginTop - marginBottom) / Math.max(1, displayAuthors.length + 1))
+  );
+
+  const hash01 = (value) => {
+    let hash = 2166136261;
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return ((hash >>> 0) % 10000) / 10000;
+  };
+
+  for (const commit of commits) {
+    const slot = slotOf.has(commit.author) ? slotOf.get(commit.author) : OTHER_SLOT;
+    const x = marginX + ((commit.date - minT) / span) * plotW;
+    const baseY = marginTop + slot * rowH + rowH / 2;
+    commit.x = x;
+    commit.y = baseY + (hash01(commit.hash) - 0.5) * rowH * 0.55;
+    commit.displayColor = slotOf.has(commit.author) ? commit.color : OTHER_COLOR;
+  }
+
+  const stars = Array.from({ length: 170 }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: 0.3 + Math.random() * 1.1,
+    a: 0.12 + Math.random() * 0.45
+  }));
+
+  function resetView() {
+    const cw = canvas.clientWidth || window.innerWidth;
+    const ch = canvas.clientHeight || window.innerHeight;
+    const k = Math.min(cw / W, ch / H) * 0.92;
+    view.k = k;
+    view.ox = (cw - W * k) / 2;
+    view.oy = (ch - H * k) / 2;
+  }
+
+  function resize() {
+    state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.floor(canvas.clientWidth * state.dpr));
+    canvas.height = Math.max(1, Math.floor(canvas.clientHeight * state.dpr));
+    resetView();
+    dirty = true;
+  }
+
+  function draw() {
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    if (!cw || !ch) return;
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.fillStyle = "#070a14";
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.save();
+    ctx.translate(view.ox, view.oy);
+    ctx.scale(view.k, view.k);
+    drawWorld(ctx);
+    ctx.restore();
+    dirty = false;
+  }
+
+  function drawWorld(ctx) {
+    for (const star of stars) {
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(180, 200, 255, ${star.a})`;
+      ctx.fill();
+    }
+
+    const threshold = minT + state.progress * span;
+    const visible = commits.filter((commit) => commit.date <= threshold);
+    const visibleSet = new Set(visible.map((commit) => commit.hash));
+
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(120, 170, 255, 0.14)";
+    for (const commit of visible) {
+      for (const parent of commit.parents) {
+        if (!visibleSet.has(parent)) continue;
+        const parentCommit = byHash.get(parent);
+        if (!parentCommit) continue;
+        ctx.beginPath();
+        ctx.moveTo(commit.x, commit.y);
+        ctx.lineTo(parentCommit.x, parentCommit.y);
+        ctx.stroke();
+      }
+    }
+
+    for (const commit of visible) {
+      const recent = commit.date > maxT - span * 0.1;
+      const radius = recent ? 4 : 2.8;
+      ctx.globalAlpha = 0.16;
+      ctx.fillStyle = commit.displayColor;
+      ctx.beginPath();
+      ctx.arc(commit.x, commit.y, radius * 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = commit.displayColor;
+      ctx.beginPath();
+      ctx.arc(commit.x, commit.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (state.hover) {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(state.hover.x, state.hover.y, 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.font = '500 11px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+    for (const ref of data.refs || []) {
+      const tip = byHash.get(ref.sha);
+      if (!tip || tip.date > threshold) continue;
+      const label = `${ref.type === "tag" ? "tag " : ""}${ref.name}`;
+      const text = label.length > 24 ? `${label.slice(0, 23)}…` : label;
+      const width = ctx.measureText(text).width + 12;
+      let x = tip.x + 10;
+      let y = tip.y - 10;
+      if (x + width > W - 8) x = tip.x - width - 10;
+      ctx.fillStyle = "rgba(7, 10, 20, 0.78)";
+      ctx.fillRect(x - 5, y - 11, width, 17);
+      ctx.fillStyle = ref.type === "tag" ? "rgba(255, 210, 120, 0.95)" : "rgba(160, 200, 255, 0.95)";
+      ctx.fillText(text, x, y);
+    }
+
+    const axisY = H - 95;
+    ctx.strokeStyle = "rgba(140, 170, 255, 0.18)";
+    ctx.beginPath();
+    ctx.moveTo(marginX, axisY);
+    ctx.lineTo(W - marginX, axisY);
+    ctx.stroke();
+
+    ctx.font = '11px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = "rgba(160, 180, 220, 0.62)";
+    ctx.textAlign = "center";
+    for (let index = 0; index <= 8; index += 1) {
+      const time = minT + (span * index) / 8;
+      const x = marginX + (plotW * index) / 8;
+      ctx.strokeStyle = "rgba(140, 170, 255, 0.28)";
+      ctx.beginPath();
+      ctx.moveTo(x, axisY);
+      ctx.lineTo(x, axisY + 6);
+      ctx.stroke();
+      ctx.fillText(new Date(time).toLocaleDateString(undefined, { year: "numeric" }), x, axisY + 24);
+    }
+    ctx.textAlign = "left";
+  }
+
+  function showTooltip(commit, clientX, clientY) {
+    const refs = (data.refs || []).filter((ref) => ref.sha === commit.hash);
+    const date = new Date(commit.date * 1000).toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric"
+    });
+    tooltip.replaceChildren();
+    const message = document.createElement("p");
+    message.className = "msg";
+    message.textContent = commit.subject;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = `${commit.author} · ${date} · ${commit.short}`;
+    tooltip.append(message, meta);
+    if (refs.length > 0) {
+      const refsEl = document.createElement("div");
+      refsEl.className = "refs";
+      refsEl.textContent = refs
+        .map((ref) => `${ref.type === "tag" ? "tag " : ""}${ref.name}`)
+        .join(" · ");
+      tooltip.append(refsEl);
+    }
+    tooltip.hidden = false;
+    moveTooltip(clientX, clientY);
+  }
+
+  function moveTooltip(clientX, clientY) {
+    const pad = 14;
+    const rect = tooltip.getBoundingClientRect();
+    let left = clientX + 16;
+    let top = clientY + 16;
+    if (left + rect.width > window.innerWidth - pad) left = clientX - rect.width - 16;
+    if (top + rect.height > window.innerHeight - pad) top = clientY - rect.height - 16;
+    tooltip.style.left = `${Math.max(pad, left)}px`;
+    tooltip.style.top = `${Math.max(pad, top)}px`;
+  }
+
+  canvas.addEventListener("pointermove", (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = event.clientX - rect.left;
+    const my = event.clientY - rect.top;
+
+    if (drag) {
+      view.ox = drag.ox + (event.clientX - drag.x);
+      view.oy = drag.oy + (event.clientY - drag.y);
+      dirty = true;
+      return;
+    }
+
+    const worldX = (mx - view.ox) / view.k;
+    const worldY = (my - view.oy) / view.k;
+    let best = null;
+    let bestDistance = 18;
+    for (const commit of commits) {
+      if (commit.date > minT + state.progress * span) continue;
+      const distance = Math.hypot(commit.x - worldX, commit.y - worldY);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = commit;
+      }
+    }
+
+    if (best !== state.hover) {
+      state.hover = best;
+      dirty = true;
+      if (best) showTooltip(best, event.clientX, event.clientY);
+      else tooltip.hidden = true;
+    } else if (best) {
+      moveTooltip(event.clientX, event.clientY);
+    }
+  });
+
+  canvas.addEventListener("pointerdown", (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add("dragging");
+    drag = {
+      x: event.clientX,
+      y: event.clientY,
+      ox: view.ox,
+      oy: view.oy
+    };
+  });
+
+  const endDrag = (event) => {
+    if (!drag) return;
+    drag = null;
+    canvas.classList.remove("dragging");
+    if (event.pointerId !== undefined && canvas.hasPointerCapture(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+
+  canvas.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const mx = event.clientX - rect.left;
+      const my = event.clientY - rect.top;
+      const factor = Math.exp(-event.deltaY * 0.0015);
+      const nextK = Math.min(8, Math.max(0.2, view.k * factor));
+      const worldX = (mx - view.ox) / view.k;
+      const worldY = (my - view.oy) / view.k;
+      view.k = nextK;
+      view.ox = mx - worldX * nextK;
+      view.oy = my - worldY * nextK;
+      dirty = true;
+    },
+    { passive: false }
+  );
+
+  function setPlaying(next) {
+    playing = next;
+    playBtn.textContent = playing ? "Pause" : "Play history";
+    dirty = true;
+  }
+
+  function togglePlay() {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (state.progress >= 1) state.progress = 0;
+    setPlaying(true);
+  }
+
+  playBtn.addEventListener("click", togglePlay);
+  resetBtn.addEventListener("click", () => {
+    resetView();
+    dirty = true;
+  });
+  scrub.addEventListener("input", () => {
+    setPlaying(false);
+    state.progress = Number(scrub.value) / 1000;
+    dirty = true;
+  });
+
+  function slug(value) {
+    return (value || "orrery").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "orrery";
+  }
+
+  function exportPNG() {
+    const cw = 2400;
+    const ch = 1500;
+    const out = document.createElement("canvas");
+    out.width = cw;
+    out.height = ch;
+    const outCtx = out.getContext("2d");
+    const previous = state.progress;
+    state.progress = 1;
+
+    const k = Math.min(cw / W, ch / H) * 0.9;
+    const ox = (cw - W * k) / 2;
+    const oy = (ch - H * k) / 2;
+    outCtx.fillStyle = "#070a14";
+    outCtx.fillRect(0, 0, cw, ch);
+    outCtx.save();
+    outCtx.translate(ox, oy);
+    outCtx.scale(k, k);
+    drawWorld(outCtx);
+    outCtx.restore();
+
+    state.progress = previous;
+    dirty = true;
+
+    out.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${slug(data.title)}.png`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, "image/png");
+  }
+
+  exportBtn.addEventListener("click", exportPNG);
+
+  window.addEventListener("keydown", (event) => {
+    if (event.target instanceof HTMLInputElement) return;
+    if (event.code === "Space") {
+      event.preventDefault();
+      togglePlay();
+    } else if (event.key === "r" || event.key === "R") {
+      resetView();
+      dirty = true;
+    } else if (event.key === "e" || event.key === "E") {
+      exportPNG();
+    }
+  });
+
+  window.addEventListener("resize", resize);
+
+  document.getElementById("tickStart").textContent = new Date(minT * 1000).toLocaleDateString(undefined, {
+    year: "numeric"
+  });
+  document.getElementById("tickMid").textContent = new Date(((minT + maxT) / 2) * 1000).toLocaleDateString(undefined, {
+    year: "numeric"
+  });
+  document.getElementById("tickEnd").textContent = new Date(maxT * 1000).toLocaleDateString(undefined, {
+    year: "numeric"
+  });
+
+  resize();
+  requestAnimationFrame(function loop() {
+    if (playing) {
+      state.progress = Math.min(1, state.progress + 0.0045);
+      if (state.progress >= 1) setPlaying(false);
+      scrub.value = String(Math.round(state.progress * 1000));
+      dirty = true;
+    }
+    if (dirty) draw();
+    requestAnimationFrame(loop);
+  });
+})();
+</script>
+</body>
+</html>
