@@ -9,7 +9,6 @@ import html
 import json
 import subprocess
 import sys
-import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -115,7 +114,6 @@ def build_data(repo: Path, title: str, limit: int) -> dict[str, Any]:
 
     return {
         "title": title,
-        "generatedAt": int(time.time()),
         "commits": payload,
         "refs": [ref for ref in collect_refs(repo) if ref["sha"] in known],
     }
@@ -249,7 +247,6 @@ def build_sample() -> dict[str, Any]:
 
     return {
         "title": "Orrery — sample repository",
-        "generatedAt": int(time.time()),
         "commits": [
             {key: commit[key] for key in ("hash", "short", "parents", "author", "date", "subject", "color")}
             for commit in commits
